@@ -93,3 +93,17 @@ pytest -m slow backend/tests/test_escrow_refund_e2e.py
 21.11.2026: правила сверены с `docs/INVOICE-USDC.md` и страницей оффера автоматическим тестом
 (`backend/tests/test_refund_runbook.py`) — срок «5 рабочих дней», «100 %» и «после запуска конверта
 без возврата» должны совпадать во всех трёх местах.
+
+## Как прогонять тесты возврата (28.11.2026)
+
+Только интерпретатором бэкенда — в системном Python нет argon2, и `passlib` падает
+`MissingBackendError`, из-за чего тесты «падают» без единой ошибки в коде:
+
+```bash
+backend/venv/bin/python -m pytest backend/tests/test_refund_runbook.py -q          # API возврата, секунды
+backend/venv/bin/python -m pytest -m slow backend/tests/test_escrow_refund_e2e.py  # anvil + Escrow, минуты
+```
+
+E2E без `anvil` или без артефактов Escrow — **skip**, а не зелёный тест на пустом месте.
+28.11.2026 прогон: `1 passed` — деньги реально вернулись заказчику, отказы после возврата/спора
+денег не двигают.
