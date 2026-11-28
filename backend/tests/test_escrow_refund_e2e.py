@@ -10,6 +10,7 @@ release, dispute+resolve и **refund** — и проверяется, что д�
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -26,12 +27,28 @@ def _python() -> str:
     return str(VENV_PY) if VENV_PY.is_file() else "python3"
 
 
+def _missing() -> list[str]:
+    """Чего не хватает для живого прогона. Пустой список — всё есть."""
+    reasons = []
+    if shutil.which("anvil") is None and not (Path.home() / ".foundry" / "bin" / "anvil").is_file():
+        reasons.append("anvil не установлен")
+    if not (ARTIFACTS / "Escrow.sol").is_dir():
+        reasons.append("нет артефактов Escrow — сначала forge build")
+    return reasons
+
+
+def _skip_or_fail(reasons: list[str]) -> None:
+    """28.11.2026: skip выглядит как «всё хорошо». В ночном прогоне (REQUIRE_E2E=1) это провал."""
+    if not reasons:
+        return
+    if os.environ.get("REQUIRE_E2E") == "1":
+        pytest.fail("живой прогон возврата невозможен: " + "; ".join(reasons))
+    pytest.skip("; ".join(reasons))
+
+
 @pytest.mark.slow
 def test_refund_returns_money_on_a_real_chain():
-    if shutil.which("anvil") is None and not (Path.home() / ".foundry" / "bin" / "anvil").is_file():
-        pytest.skip("anvil не установлен")
-    if not (ARTIFACTS / "Escrow.sol").is_dir():
-        pytest.skip("нет артефактов Escrow — сначала forge build")
+    _skip_or_fail(_missing())
     proc = subprocess.run([_python(), str(SCRIPT)], cwd=ROOT, capture_output=True,
                           text=True, timeout=600)
     out = proc.stdout + proc.stderr
