@@ -1,0 +1,9 @@
+[Unit]
+Description=KARTA — проверка возврата ежедневно 04:30
+
+[Timer]
+OnCalendar=*-*-* 04:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

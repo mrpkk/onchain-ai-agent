@@ -43,3 +43,40 @@ def test_script_sets_require_e2e(monkeypatch):
     assert res["ok"] is True
     assert seen["env"].get("REQUIRE_E2E") == "1"
     assert any("test_escrow_refund_e2e.py" in str(a) for a in seen["cmd"])
+
+
+def test_failure_alert_is_sent_and_not_silent(monkeypatch, tmp_path):
+    """Провал ночной проверки должен уходить в Telegram, а не только в journalctl."""
+    env = tmp_path / ".env"
+    env.write_text("TG_TOKEN=1:abc\nTG_USER_ID=42\n", encoding="utf-8")
+    monkeypatch.setattr(crp.Path, "home", staticmethod(lambda: tmp_path))
+    seen = {}
+
+    class R:
+        returncode = 0
+        stdout = '{"ok":true,"result":{}}'
+        stderr = ""
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        return R()
+
+    monkeypatch.setattr(crp.subprocess, "run", fake_run)
+    ok, why = crp.notify_failure("1 failed")
+    assert ok, why
+    joined = " ".join(seen["cmd"])
+    assert "sendMessage" in joined and "42" in joined
+
+
+def test_no_token_is_reported_honestly(monkeypatch, tmp_path):
+    monkeypatch.setattr(crp.Path, "home", staticmethod(lambda: tmp_path))
+    ok, why = crp.notify_failure("x")
+    assert ok is False and "нет TG токена" in why
+
+
+def test_timer_is_daily_and_persistent():
+    deploy = Path(__file__).resolve().parents[2] / "deploy"
+    timer = (deploy / "karta-refund-check.timer").read_text(encoding="utf-8")
+    assert "OnCalendar=*-*-* 04:30" in timer and "Persistent=true" in timer
+    service = (deploy / "karta-refund-check.service").read_text(encoding="utf-8")
+    assert "check_refund_path.py" in service and "venv/bin/python" in service

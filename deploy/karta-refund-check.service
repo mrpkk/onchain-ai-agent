@@ -1,0 +1,8 @@
+[Unit]
+Description=KARTA — ночная проверка пути возврата (anvil, e2e)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/media/Sruti/iamthat/work/onchain-ai-agent
+ExecStart=/media/Sruti/iamthat/work/onchain-ai-agent/backend/venv/bin/python scripts/check_refund_path.py
+TimeoutStartSec=900
