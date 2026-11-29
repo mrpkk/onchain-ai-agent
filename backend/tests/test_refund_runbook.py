@@ -100,3 +100,12 @@ def test_refund_success_returns_chain_evidence(client, monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert body["tx_hash"] == "0xrefund" and body["chain_id"] == 8453
+
+
+def test_runbook_warns_about_exchange_and_contract_addresses():
+    """29.11.2026: «возврат на тот же адрес» опасно для депозитного адреса биржи и контракта."""
+    text = _read("docs/REFUND-RUNBOOK.md").lower()
+    assert "бирж" in text and "депозитн" in text
+    assert "письменн" in text, "нужно письменное подтверждение адреса от клиента"
+    assert "контракт" in text
+    assert "eoa" in text or "обычный кошел" in text
