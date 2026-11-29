@@ -52,3 +52,19 @@ def test_runbook_covers_severity_and_comms():
 def test_runbook_promises_a_test_per_incident():
     """Инцидент без нового теста считается незакрытым — это правило, а не лозунг."""
     assert "без нового теста" in _read("docs/INCIDENT-RUNBOOK.md")
+
+
+def test_runbook_covers_failed_kill_switch_paths():
+    """29.11.2026: runbook описывал счастливый путь. «Kill-switch ответил 401/404/5xx» — это
+    реальные отказы, и на них нужен ответ, иначе инцидент останавливается на первом шаге."""
+    text = _read("docs/INCIDENT-RUNBOOK.md")
+    for code in ("401", "403", "404", "409", "5xx"):
+        assert code in text, f"нет разбора отказа {code}"
+    assert "останавливаем на уровне процесса" in text.lower()
+    assert "идемпотентно" in text
+
+
+def test_runbook_states_response_times():
+    text = _read("docs/INCIDENT-RUNBOOK.md")
+    assert "SLA реакции" in text
+    assert "1 час" in text and "24 часа" in text

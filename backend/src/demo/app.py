@@ -763,16 +763,32 @@ def create_app(prefix: str = PREFIX) -> FastAPI:
         headers = {k.decode(): v.decode() for k, v in start.get("headers", [])}
         return Response(content=body, status_code=start["status"], headers=headers)
 
+    async def _mcp_method_not_allowed(request: Request) -> Response:
+        """MCP streamable HTTP: сервер только принимает POST; GET/DELETE — 405 с Allow.
+
+        Раньше GET уходил в MCP-диспетчер и возвращал 421/400 «Invalid Host/Content-Type» —
+        это выглядело как поломка сервера для любого сканера.
+        """
+        return Response(content='{"error":{"code":"method_not_allowed",'
+                                '"message":"use POST for MCP streamable HTTP",'
+                                '"suggested_action":"POST /mcp with JSON-RPC body"}',
+                        status_code=405, media_type="application/json",
+                        headers={"Allow": "POST, OPTIONS"})
+
     app.router.routes.append(
-        _Route(mount_path, endpoint=_mcp_forward,
-               methods=["POST", "GET", "DELETE", "OPTIONS"])
+        _Route(mount_path, endpoint=_mcp_forward, methods=["POST"])
+    )
+    app.router.routes.append(
+        _Route(mount_path, endpoint=_mcp_method_not_allowed, methods=["GET", "DELETE"])
     )
     app.mount(mount_path, spend_mcp_dispatcher)
     if prefix:  # поддомен обслуживает те же маршруты с корня
         app.include_router(router)
         app.router.routes.append(
-            _Route("/mcp", endpoint=_mcp_forward,
-                   methods=["POST", "GET", "DELETE", "OPTIONS"])
+            _Route("/mcp", endpoint=_mcp_forward, methods=["POST"])
+        )
+        app.router.routes.append(
+            _Route("/mcp", endpoint=_mcp_method_not_allowed, methods=["GET", "DELETE"])
         )
         app.mount("/mcp", spend_mcp_dispatcher)
 
