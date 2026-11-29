@@ -1,0 +1,74 @@
+"""Отказ политики должен оставлять след: 403 без записи — недоказуемый отказ.
+
+29.11.2026: эндпоинт отвечал 403 с кодом и правилами, но через месяц объяснить
+«почему агенту отказали» было нечем.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from src.security.deny_log import log_deny, read_denies
+
+
+@pytest.fixture
+def client():
+    from fastapi.testclient import TestClient
+    from src.api import main as main_module
+    from src.db import database
+
+    database.reset_engine()
+    with TestClient(main_module.app) as test_client:
+        yield test_client
+
+
+def test_deny_is_written_with_rules_and_reason(tmp_path):
+    path = tmp_path / "deny.jsonl"
+    log_deny("escrow.create", ["KILL_SWITCH", "PAYEE_NOT_ALLOWED"],
+             "payee is not in the allowlist", {"payee": "0xbad", "amount_wei": "1000"},
+             actor="alice", path=path)
+    rows = read_denies(path)
+    assert len(rows) == 1
+    assert rows[0]["action"] == "escrow.create"
+    assert rows[0]["rules"] == ["KILL_SWITCH", "PAYEE_NOT_ALLOWED"]
+    assert "allowlist" in rows[0]["reason"]
+    assert rows[0]["actor"] == "alice"
+
+
+def test_secrets_are_redacted_in_params(tmp_path):
+    path = tmp_path / "deny.jsonl"
+    log_deny("wallet.send", [], "denied", {"private_key": "0xdeadbeef", "amount": 5,
+                                           "api_key": "k", "nested": {"a": 1}}, path=path)
+    params = read_denies(path)[0]["params"]
+    assert params["private_key"] == "[redacted]"
+    assert params["api_key"] == "[redacted]"
+    assert params["amount"] == 5
+    assert isinstance(params["nested"], str)
+
+
+def test_write_failure_does_not_raise(tmp_path):
+    """Журнал не должен превращать отказ в 500 — но и терять запись незаметно нельзя."""
+    log_deny("x", [], "y", {}, path=tmp_path / "no" / "such" / "dir" / "f.jsonl")
+
+
+def test_http_deny_is_logged(tmp_path, monkeypatch, client):
+    """Сквозной: POST с заблокированным получателем → 403 и запись в журнале."""
+    monkeypatch.setenv("KARTA_DENY_LOG", str(tmp_path / "deny.jsonl"))
+    client.post("/api/v1/auth/register", json={"username": "deny-log", "password": "deny-pass-123"})
+    token = client.post("/api/v1/auth/token",
+                        json={"username": "deny-log", "password": "deny-pass-123"}).json()["access_token"]
+    bad = "0x" + "b" * 40
+    policy = {"version": 1,
+              "limits": {"per_tx_eth": 1.0, "daily_eth": 2.0,
+                         "velocity": {"window_min": 10, "max_tx": 3},
+                         "gas_gwei_cap": 60, "slippage_bps_max": 50},
+              "allow": {"actions": ["escrow_create"], "chains": [1, 137, 8453, 11155111, 31337]},
+              "deny": {"actions": [], "addresses": [bad]}}
+    monkeypatch.setenv("KARTA_ESCROW_POLICY_JSON", json.dumps(policy))
+    r = client.post("/api/v1/escrow", json={"payee": bad, "amount_wei": "1000"},
+                    headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 403, r.text
+    rows = read_denies(tmp_path / "deny.jsonl")
+    assert rows, "отказ должен быть записан"
+    assert rows[-1]["action"]

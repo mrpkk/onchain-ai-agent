@@ -701,6 +701,14 @@ def _escrow_policy_gate(action: str, params: dict) -> None:
         spent_today_eth=0.0, recent_tx=[], revert_streak=0, risk_score=0.5,
         new_spender=False))
     if str(getattr(verdict, "decision", "")).lower().endswith("deny"):
+        # 29.11.2026: отказ без записи нельзя ни доказать, ни объяснить через месяц.
+        try:
+            from ..security.deny_log import log_deny
+            log_deny(action=action, rules=list(getattr(verdict, "rule_ids", []) or []),
+                     reason=str(getattr(verdict, "reason", "") or "policy denied the action"),
+                     params=params, actor=None)
+        except Exception:  # noqa: BLE001 — журнал не должен превращать отказ в 500
+            pass
         raise HTTPException(status_code=403, detail={
             "code": "POLICY_DENY", "action": action,
             "rules": list(getattr(verdict, "rule_ids", []) or []),
