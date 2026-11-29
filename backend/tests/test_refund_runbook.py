@@ -109,3 +109,12 @@ def test_runbook_warns_about_exchange_and_contract_addresses():
     assert "письменн" in text, "нужно письменное подтверждение адреса от клиента"
     assert "контракт" in text
     assert "eoa" in text or "обычный кошел" in text
+
+
+def test_runbook_defines_what_the_client_receives():
+    """29.11.2026: «деньги ушли» без проверяемого пакета — это слова, а не возврат."""
+    text = _read("docs/REFUND-RUNBOOK.md").lower()
+    assert "basescan.org/tx/" in text
+    assert "что отправляем клиенту" in text
+    assert "ничего не требуется" in text
+    assert "3–5 банковских" in text or "3-5 банковских" in text

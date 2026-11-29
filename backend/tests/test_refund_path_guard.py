@@ -80,3 +80,12 @@ def test_timer_is_daily_and_persistent():
     assert "OnCalendar=*-*-* 04:30" in timer and "Persistent=true" in timer
     service = (deploy / "karta-refund-check.service").read_text(encoding="utf-8")
     assert "check_refund_path.py" in service and "venv/bin/python" in service
+
+
+def test_night_timer_fails_instead_of_skipping():
+    """29.11.2026: юнит запускал e2e без REQUIRE_E2E — при недоступном anvil проверка «проходила»."""
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parents[2]
+    unit = (root / "deploy" / "karta-refund-check.service").read_text(encoding="utf-8")
+    assert "Environment=REQUIRE_E2E=1" in unit, "e2e должен падать, а не пропускаться"

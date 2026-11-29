@@ -2,6 +2,9 @@
 Description=KARTA — ночная проверка пути возврата (anvil, e2e)
 
 [Service]
+# 29.11.2026: без этого e2e «пропускался», если anvil не поднялся, —
+# проверка возврата была зелёной при непроверенном пути.
+Environment=REQUIRE_E2E=1
 Type=oneshot
 WorkingDirectory=/media/Sruti/iamthat/work/onchain-ai-agent
 ExecStart=/media/Sruti/iamthat/work/onchain-ai-agent/backend/venv/bin/python scripts/check_refund_path.py
