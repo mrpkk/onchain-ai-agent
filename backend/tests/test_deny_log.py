@@ -72,3 +72,51 @@ def test_http_deny_is_logged(tmp_path, monkeypatch, client):
     rows = read_denies(tmp_path / "deny.jsonl")
     assert rows, "отказ должен быть записан"
     assert rows[-1]["action"]
+
+
+def test_chain_detects_edited_entry(tmp_path):
+    """Журнал отказов нельзя незаметно переписать: правка ломает цепочку хешей."""
+    from src.security.deny_log import verify_chain
+
+    path = tmp_path / "deny.jsonl"
+    log_deny("escrow.create", ["KILL_SWITCH"], "denied", {"payee": "0xbad"}, path=path)
+    log_deny("wallet.send", ["LIMIT"], "over limit", {"amount": 10}, path=path)
+    assert verify_chain(path)["ok"] is True
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    lines[0] = lines[0].replace("denied", "allowed")  # подмена причины
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    res = verify_chain(path)
+    assert res["ok"] is False and res["broken_at"] == 1
+
+
+def test_chain_detects_removed_entry(tmp_path):
+    from src.security.deny_log import verify_chain
+
+    path = tmp_path / "deny.jsonl"
+    log_deny("a", [], "one", {}, path=path)
+    log_deny("b", [], "two", {}, path=path)
+    log_deny("c", [], "three", {}, path=path)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    path.write_text("\n".join([lines[0], lines[2]]) + "\n", encoding="utf-8")
+    assert verify_chain(path)["ok"] is False
+
+
+def test_empty_or_missing_log_verifies(tmp_path):
+    from src.security.deny_log import verify_chain
+
+    assert verify_chain(tmp_path / "none.jsonl")["ok"] is True
+
+
+def test_legacy_entries_are_counted_not_called_broken(tmp_path):
+    """Записи до цепочки — не подделка: их считаем отдельно, а не «разрывом»."""
+    import json
+
+    from src.security.deny_log import verify_chain
+
+    path = tmp_path / "legacy.jsonl"
+    path.write_text(json.dumps({"ts": 1, "action": "old", "reason": "before chain"}) + "\n",
+                    encoding="utf-8")
+    log_deny("new", [], "after chain", {}, path=path)
+    res = verify_chain(path)
+    assert res["ok"] is True and res["legacy"] == 1 and res["entries"] == 2
