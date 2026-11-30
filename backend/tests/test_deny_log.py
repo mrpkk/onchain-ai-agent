@@ -120,3 +120,48 @@ def test_legacy_entries_are_counted_not_called_broken(tmp_path):
     log_deny("new", [], "after chain", {}, path=path)
     res = verify_chain(path)
     assert res["ok"] is True and res["legacy"] == 1 and res["entries"] == 2
+
+
+def test_rotation_keeps_the_chain_across_files(tmp_path):
+    """Ротация без переноса хеша разорвала бы доказательство — проверяем сквозную цепочку."""
+    import json
+
+    from src.security.deny_log import rotate_if_needed
+
+    path = tmp_path / "deny.jsonl"
+    log_deny("a", [], "one", {}, path=path)
+    log_deny("b", [], "two", {}, path=path)
+    last_hash_before = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])["hash"]
+
+    archive = rotate_if_needed(path, max_bytes=1)
+    assert archive is not None and archive.exists()
+    first_new = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+    assert first_new["type"] == "carry" and first_new["prev"] == last_hash_before
+
+    log_deny("c", [], "three", {}, path=path)
+    # цепочка в новом файле начинается с carry и продолжается без разрыва
+    from src.security.deny_log import verify_chain
+
+    assert verify_chain(path)["ok"] is True
+
+
+def test_rotation_does_nothing_below_threshold(tmp_path):
+    from src.security.deny_log import rotate_if_needed
+
+    path = tmp_path / "deny.jsonl"
+    log_deny("a", [], "one", {}, path=path)
+    assert rotate_if_needed(path, max_bytes=10_000_000) is None
+
+
+def test_archive_tampering_is_detected(tmp_path):
+    import json
+
+    from src.security.deny_log import rotate_if_needed, verify_chain
+
+    path = tmp_path / "deny.jsonl"
+    log_deny("a", [], "allowed by mistake", {}, path=path)
+    archive = rotate_if_needed(path, max_bytes=1)
+    rows = archive.read_text(encoding="utf-8").splitlines()
+    rows[0] = rows[0].replace("allowed by mistake", "denied")
+    archive.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    assert verify_chain(archive)["ok"] is False, "правка в архиве должна ломать цепочку"

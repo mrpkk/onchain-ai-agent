@@ -41,6 +41,7 @@ def log_deny(action: str, rules: list[str] | None, reason: str, params: dict | N
     record = {"ts": int(time.time()), "action": action, "rules": list(rules or []),
               "reason": (reason or "")[:300], "params": _clean(params), "actor": actor}
     target = path or deny_log_path()
+    rotate_if_needed(target)
     # 30.11.2026: журнал можно было переписать, и «доказательство отказа» ничего не доказывало.
     # Каждая запись ссылается на хеш предыдущей: выпадение или правка строки ломает цепочку.
     record["prev"] = _last_hash(target)
@@ -74,6 +75,34 @@ def _last_hash(path: Path) -> str:
     return "0" * 64
 
 
+#: После этого размера журнал уходит в архив. Ротация без переноса хеша разорвала бы цепочку —
+#: поэтому новый файл начинается записью-маркером «carry» с prev прошлого файла.
+MAX_BYTES = 5 * 1024 * 1024
+
+
+def rotate_if_needed(path: Path | None = None, max_bytes: int = MAX_BYTES) -> Path | None:
+    """Увести журнал в `<файл>.1` и начать новый с продолжением цепочки. Возвращает архив или None."""
+    target = path or deny_log_path()
+    try:
+        if not target.exists() or target.stat().st_size < max_bytes:
+            return None
+    except OSError:
+        return None
+    archive = target.with_suffix(target.suffix + ".1")
+    try:
+        if archive.exists():
+            archive.unlink()
+        target.rename(archive)
+        carry = {"ts": int(time.time()), "type": "carry", "action": "", "rules": [],
+                 "reason": f"продолжение после {archive.name}", "params": {}, "actor": None,
+                 "prev": _last_hash(archive)}
+        carry["hash"] = _entry_hash(carry)
+        target.write_text(json.dumps(carry, ensure_ascii=False) + "\n", encoding="utf-8")
+        return archive
+    except OSError:
+        return None
+
+
 def verify_chain(path: Path | None = None) -> dict:
     """Проверить целостность журнала: каждая запись ссылается на предыдущую и хеш сходится."""
     target = path or deny_log_path()
@@ -82,14 +111,17 @@ def verify_chain(path: Path | None = None) -> dict:
     prev = "0" * 64
     count = 0
     legacy = 0
-    for line in target.read_text(encoding="utf-8", errors="ignore").splitlines():
-        if not line.strip():
-            continue
+    lines = [ln for ln in target.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()]
+    for line in lines:
         count += 1
         try:
             row = json.loads(line)
         except ValueError:
             return {"ok": False, "entries": count, "broken_at": count, "why": "не JSON"}
+        # Файл после ротации начинается с записи «carry»: она ссылается на хеш предыдущего файла,
+        # и с этого хеша проверка продолжается, а не начинается с нулей.
+        if count == 1 and row.get("type") == "carry":
+            prev = str(row.get("prev") or "0" * 64)
         # Записи до 30.11.2026 писались без цепочки: они не «сломаны», но и не доказывают
         # целостность — считаем их отдельно, а не выдаём за разрыв.
         if "hash" not in row:
