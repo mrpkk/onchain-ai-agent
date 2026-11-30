@@ -165,3 +165,17 @@ def test_archive_tampering_is_detected(tmp_path):
     rows[0] = rows[0].replace("allowed by mistake", "denied")
     archive.write_text("\n".join(rows) + "\n", encoding="utf-8")
     assert verify_chain(archive)["ok"] is False, "правка в архиве должна ломать цепочку"
+
+
+def test_refusal_receipt_is_signed_and_verifiable():
+    """403 несёт подписанную квитанцию отказа: её можно проверить офлайн и предъявить позже."""
+    from src.security.evidence import sign_payload, verify_payload
+
+    refusal = {"kind": "refusal", "action": "escrow.create", "rules": ["KILL_SWITCH"],
+               "reason": "blocked", "params": {"payee": "0xbad"}, "issued_at": 1}
+    signed = {**refusal, **sign_payload(refusal)}
+    assert signed["signature"] and signed["public_key"]
+    assert verify_payload(signed) is True
+
+    tampered = {**signed, "rules": ["ALLOW_ALL"]}
+    assert verify_payload(tampered) is False, "подмена правил должна ломать подпись"

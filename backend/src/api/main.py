@@ -701,6 +701,23 @@ def _escrow_policy_gate(action: str, params: dict) -> None:
         spent_today_eth=0.0, recent_tx=[], revert_streak=0, risk_score=0.5,
         new_spender=False))
     if str(getattr(verdict, "decision", "")).lower().endswith("deny"):
+        # 30.11.2026: отказ возвращал код и правила, но не давал доказательства, которое можно
+        # предъявить позже. Теперь в ответе — подписанная квитанция отказа: клиент проверяет её
+        # офлайн и может доказать, что агент был остановлен, а не «просто не сработал».
+        refusal = {
+            "kind": "refusal",
+            "action": action,
+            "rules": list(getattr(verdict, "rule_ids", []) or []),
+            "reason": str(getattr(verdict, "reason", "") or "policy denied the action")[:200],
+            "params": {k: v for k, v in (params or {}).items()
+                       if isinstance(v, (str, int, float, bool)) or v is None},
+            "issued_at": int(__import__("time").time()),
+        }
+        try:
+            from ..security.evidence import sign_payload
+            refusal.update(sign_payload(refusal))
+        except Exception:  # noqa: BLE001 — отказ важнее подписи; без ключа отдаём без неё
+            refusal["signature"] = ""
         # 29.11.2026: отказ без записи нельзя ни доказать, ни объяснить через месяц.
         try:
             from ..security.deny_log import log_deny
@@ -713,6 +730,7 @@ def _escrow_policy_gate(action: str, params: dict) -> None:
             "code": "POLICY_DENY", "action": action,
             "rules": list(getattr(verdict, "rule_ids", []) or []),
             "reason": getattr(verdict, "reason", "") or "policy denied the action",
+            "refusal": refusal,
         })
 
 
