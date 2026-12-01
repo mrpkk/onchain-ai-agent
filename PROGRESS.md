@@ -164,6 +164,12 @@ GitHub-токены в `~/.env` не имеют права на pull request в 
 `{page, ref, agent}`; `/metrics` отдаёт `views.by_page`, `humans`, `crawlers`. Сторонних скриптов нет.
 Нужна, чтобы отличать «пришли люди» от «пришёл краулер» — иначе решения строятся на шуме.
 
+**01.12 — публичный `/mcp` отдавал 502, восстановлено:** локально сервис был жив, но Cloudflare не
+доходил до origin. Рестарт `rta-tunnel.service` вернул всё: `karta.rta.lat/health` 200, `rta.lat` 200,
+`GET /mcp` **405** (фикс держится), `POST tools/list` → **6 инструментов** (check_spend, open_envelope,
+get_envelope, kill_envelope, envelope_evidence, policy_rules). Известный режим отказа: 502/000 при живом
+локальном сервисе = сначала `systemctl --user restart rta-tunnel.service`, потом искать причину.
+
 **GET /mcp → 405 (закрыто 30.11, конверт `8b612911`):** MCP-эндпоинт отвечал на GET/DELETE
 `421 Invalid Host header` (уходило в диспетчер), из-за чего любой сканер видел «сломанный сервер».
 Теперь GET и DELETE возвращают **405 + `Allow: POST`** с JSON-подсказкой, POST работает как раньше.
