@@ -751,6 +751,14 @@ def _chain_http_error(exc) -> HTTPException:  # RicardianError | AgentRegistryEr
         "BRIDGE_UNAVAILABLE": 503,
         "BRIDGE_ERROR": 502,
         "AA_NOT_CONFIGURED": 503,
+        # 03.12.2026: отказ по смыслу (эскроу уже выплачен) отдавался как 502 Bad Gateway, то есть «сломан
+        # upstream». Это бизнес-отказ: клиент должен видеть 409 и код, а не гадать, чинить ли сеть.
+        "RELEASED": 409,
+        "ALREADY_RELEASED": 409,
+        "ALREADY_REFUNDED": 409,
+        "REFUND_FORBIDDEN": 403,
+        "NOT_REFUNDABLE": 409,
+        "INSUFFICIENT_BALANCE": 422,
     }
     return HTTPException(
         status_code=status_map.get(exc.code, 502),

@@ -118,3 +118,34 @@ def test_runbook_defines_what_the_client_receives():
     assert "что отправляем клиенту" in text
     assert "ничего не требуется" in text
     assert "3–5 банковских" in text or "3-5 банковских" in text
+
+
+def test_refund_of_released_escrow_is_refused_not_silent(client, monkeypatch):
+    """Отказ должен быть виден кодом и текстом: «уже выплачено» — это не 200 и не 500.
+
+    03.12.2026: в e2e не было случая отказа — проверялись успех, отсутствие эскроу и авторизация.
+    """
+    headers, payload = _setup(client, "refund_refused")
+    client.post("/api/v1/agents", json=payload, headers=headers)
+
+    async def released(self, escrow_id):
+        raise EscrowError("RELEASED", "escrow already released to payee")
+
+    monkeypatch.setattr(EscrowService, "refund", released)
+    resp = client.post("/api/v1/escrow/7/refund", headers=headers)
+    assert resp.status_code in (400, 409)
+    assert "RELEASED" in resp.text.upper()
+
+
+def test_refund_response_keeps_chain_fields_for_the_client(client, monkeypatch):
+    """Квитанция возврата обязана нести tx_hash и chain_id: без них клиент не проверит возврат."""
+    headers, payload = _setup(client, "refund_fields")
+    client.post("/api/v1/agents", json=payload, headers=headers)
+
+    async def ok(self, escrow_id):
+        return {"tx_hash": "0xabc", "status": 1, "block": 7, "gas_used": 21000, "chain_id": 8453}
+
+    monkeypatch.setattr(EscrowService, "refund", ok)
+    body = client.post("/api/v1/escrow/2/refund", headers=headers).json()
+    for key in ("tx_hash", "block", "chain_id"):
+        assert key in body, f"в ответе возврата нет {key}"
