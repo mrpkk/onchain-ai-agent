@@ -5,6 +5,12 @@
 > исполняет → **Sakshi Log** доказывает.
 >
 > Статус: **v2 в разработке** (ветка `feature/v2-modernization`). Тесты: **116 backend + 56 контрактов**.
+
+## Why now (market, 2026)
+- Enterprise MCP/agent control is moving mainstream (MCP maintainers roadmap 2026-04-06; Google Workspace agent controls 2026-11-25).
+- Agents with wallets need limits, approval, kill switch, and evidence (payments/receipts wave).
+**KARTA fit:** deterministic Dharma policy gate + simulation + human approval + Sakshi evidence log + kill switch (no custody logic in LLM).
+
 > Канон-спека: `Документы/work/projectBooks/OnChainKartaSPEC.md`.
 
 ---
