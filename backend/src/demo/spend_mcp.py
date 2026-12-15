@@ -23,7 +23,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from ..security import killswitch, ledger
-from ..security.envelope import Envelope, SpendRequest, evaluate
+from ..security.envelope import Envelope, EgressRequest, SpendRequest, evaluate, evaluate_egress
 
 PUBLIC_TOOL = "check_spend"
 MAX_ENVELOPES_PER_HOUR = 30
@@ -99,6 +99,50 @@ def check_spend_payload(
     return result
 
 
+def _parse_egress_envelope(envelope: dict[str, Any]) -> Envelope:
+    """Собрать Envelope для egress-проверки из того же JSON-контракта, что check_spend."""
+    if not isinstance(envelope, dict):
+        raise ValueError("envelope must be an object")
+    egress_allowlist = envelope.get("egress_allowlist") or []
+    if not isinstance(egress_allowlist, (list, tuple)) or not all(isinstance(x, str) for x in egress_allowlist):
+        raise ValueError("envelope.egress_allowlist must be an array of strings")
+    allowlist = envelope.get("allowlist") or []
+    if not isinstance(allowlist, (list, tuple)) or not all(isinstance(x, str) for x in allowlist):
+        raise ValueError("envelope.allowlist must be an array of strings")
+    return Envelope(
+        budget_total=_decimal(envelope.get("budget_total", "0"), "budget_total"),
+        per_call_max=_decimal(envelope.get("per_call_max", "0"), "per_call_max"),
+        calls_max=int(envelope.get("calls_max", 0)),
+        allowlist=tuple(allowlist),
+        allow_new_payee=bool(envelope.get("allow_new_payee", False)),
+        allow_subscriptions=bool(envelope.get("allow_subscriptions", False)),
+        approval_threshold=(
+            None if envelope.get("approval_threshold") in (None, "")
+            else _decimal(envelope.get("approval_threshold"), "approval_threshold")
+        ),
+        expires_at=_dt(envelope.get("expires_at")),
+        envelope_id=str(envelope.get("envelope_id") or ""),
+        egress_allowlist=tuple(egress_allowlist),
+        allow_insecure_egress=bool(envelope.get("allow_insecure_egress", False)),
+    )
+
+
+def check_egress_payload(*, envelope: dict[str, Any], target: str,
+                         now: datetime | None = None) -> dict[str, Any]:
+    """Pure, stateless egress check: можно ли агенту ходить на этот хост."""
+    env = _parse_egress_envelope(envelope)
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError("target must be a non-empty URL or hostname")
+    result = evaluate_egress(env, EgressRequest(target=target, now=now)).to_dict()
+    result.update({
+        "envelope_id": env.envelope_id,
+        "egress_allowlist": list(env.egress_allowlist),
+        "stateless": True,
+        "note": "Evaluation only. No network call, no data stored.",
+    })
+    return result
+
+
 mcp = MCPServer(
     "karta-spend",
     version="0.1.0",
@@ -160,6 +204,35 @@ def _guard() -> str | None:
                                      "retryable": True,
                                      "suggested_action": "retry after the operator resumes"}})
     return None
+
+
+@mcp.tool(
+    name="check_egress",
+    title="Check egress against a task envelope",
+    description=(
+        "Check whether an AI agent may connect to a target host/URL under an envelope's "
+        "egress_allowlist. Default-deny when the list is empty; plain http needs explicit opt-in. "
+        "Returns verdict, rule, reason, counterfactual and next. No network call, no state."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False,
+                                idempotentHint=True, openWorldHint=False),
+)
+async def check_egress(envelope: dict[str, Any], target: str) -> str:
+    stopped = _guard()
+    if stopped:
+        return stopped
+    try:
+        return json.dumps(check_egress_payload(envelope=envelope, target=target),
+                          ensure_ascii=False)
+    except (TypeError, ValueError, KeyError) as exc:
+        return json.dumps({
+            "error": {
+                "code": "INVALID_INPUT",
+                "message": str(exc),
+                "retryable": False,
+                "suggested_action": "send a valid envelope (with egress_allowlist) and target host/URL",
+            }
+        }, ensure_ascii=False)
 
 
 @mcp.tool(
@@ -292,6 +365,8 @@ async def policy_rules() -> str:
         {"rule": "E06", "code": "budget_exceeded", "when": "spent + amount > budget"},
         {"rule": "E07", "code": "above_approval_threshold", "when": "amount >= threshold (verdict HOLD)"},
         {"rule": "E08", "code": "envelope_killed", "when": "envelope was stopped"},
+        {"rule": "E09", "code": "egress_not_allowed", "when": "target host is not in egress_allowlist (empty list = deny)"},
+        {"rule": "E10", "code": "egress_insecure_scheme", "when": "plain http egress without allow_insecure_egress"},
     ]
     return json.dumps({"rules": rules, "order": "applied in the listed order, first match wins",
                        "verdicts": ["ALLOW", "HOLD", "BLOCK"]}, ensure_ascii=False)

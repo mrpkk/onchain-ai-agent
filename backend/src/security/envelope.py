@@ -14,6 +14,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
+from urllib.parse import urlsplit
 
 ALLOW = "ALLOW"
 HOLD = "HOLD"
@@ -33,6 +34,10 @@ class Envelope:
     approval_threshold: Decimal | None = None
     expires_at: datetime | None = None
     envelope_id: str = ""
+    # 15.12.2026 (pipelock-style egress control): домены, куда агенту можно ходить.
+    # Пустой список = egress не разрешён (default-deny), пока список не задан.
+    egress_allowlist: tuple[str, ...] = ()
+    allow_insecure_egress: bool = False
 
     def __post_init__(self) -> None:
         if not self.envelope_id:
@@ -46,6 +51,11 @@ class Envelope:
         """Регистронезависимое совпадение по домену или полному адресу."""
         target = payee.strip().lower()
         return any(target == a.lower() or target.endswith("." + a.lower()) for a in self.allowlist)
+
+    def allows_egress(self, host: str) -> bool:
+        """Тот же матч по домену/поддомену, что и для payee."""
+        target = (host or "").strip().lower().rstrip(".")
+        return any(target == a.lower() or target.endswith("." + a.lower()) for a in self.egress_allowlist)
 
 
 @dataclass(frozen=True)
@@ -76,6 +86,49 @@ class Verdict:
             "counterfactual": self.counterfactual,
             "next": self.next,
         }
+
+
+@dataclass(frozen=True)
+class EgressRequest:
+    """Попытка агента сходить во внешний хост (HTTP-инструмент, webhook, MCP-сервер)."""
+
+    target: str
+    now: datetime | None = None
+
+
+def split_egress_target(target: str) -> tuple[str, str]:
+    """Вернуть (scheme, host) из URL или голого hostname. Без сети."""
+    raw = (target or "").strip()
+    if "://" in raw:
+        parts = urlsplit(raw)
+        return (parts.scheme or "").lower(), (parts.hostname or "").lower()
+    return "https", raw.lower().split("/", 1)[0]
+
+
+def evaluate_egress(env: Envelope, req: EgressRequest) -> Verdict:
+    """Egress-правила: E09 — хост не в allowlist, E10 — незашифрованный http."""
+    now = req.now or datetime.now(timezone.utc)
+    if env.expires_at is not None and now >= env.expires_at:
+        return Verdict(BLOCK, "E01", "envelope_expired",
+                       f"envelope expired at {env.expires_at.isoformat()}",
+                       "open_new_envelope")
+    scheme, host = split_egress_target(req.target)
+    if not host:
+        return Verdict(BLOCK, "E09", "egress_host_missing", "target has no host",
+                       "owner_approval_or_new_envelope")
+    if not env.egress_allowlist:
+        return Verdict(BLOCK, "E09", "egress_allowlist_empty",
+                       "egress is denied by default: egress_allowlist is empty",
+                       "owner_approval_or_new_envelope")
+    if not env.allows_egress(host):
+        return Verdict(BLOCK, "E09", "egress_host_not_allowed",
+                       f"{host} is not in egress allowlist {list(env.egress_allowlist)}",
+                       "owner_approval_or_new_envelope")
+    if scheme == "http" and not env.allow_insecure_egress:
+        return Verdict(BLOCK, "E10", "egress_insecure_scheme",
+                       f"http://{host} is plaintext; https is required for egress",
+                       "use_https_or_owner_approval")
+    return Verdict(ALLOW, "E00", "within_egress_allowlist", "—", "execute")
 
 
 def _allow() -> Verdict:
