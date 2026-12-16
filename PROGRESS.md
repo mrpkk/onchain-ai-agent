@@ -164,6 +164,18 @@ GitHub-токены в `~/.env` не имеют права на pull request в 
 `{page, ref, agent}`; `/metrics` отдаёт `views.by_page`, `humans`, `crawlers`. Сторонних скриптов нет.
 Нужна, чтобы отличать «пришли люди» от «пришёл краулер» — иначе решения строятся на шуме.
 
+**Проверка 16.12.2026 (живые запросы снаружи, через Tor):**
+- Страницы: `/`, `/offer`, `/pilot`, `/leadbot`, `/report`, `/deck`, `/attacks`, `/compare` — все **200**.
+- MCP `karta.rta.lat/mcp`: `GET` → **405** (фикс держится), `POST tools/list` → **7 инструментов**
+  (добавился `check_egress`): check_spend, check_egress, open_envelope, get_envelope, kill_envelope,
+  envelope_evidence, policy_rules.
+- Соседи живы: `rta.lat/soma/mcp` → 400 (маршрут восстановлен, MCP просит POST), `nidhipati.rta.lat/health` → 200.
+- `/metrics`: проверок **38 869**; просмотры по страницам: `/` 36 458, `/report` 259, `/attacks` 124,
+  `/pilot` 111, `/compare` 93, `/leadbot` 65, `/offer` 26, `/deck` 24.
+  Классификатор «люди/краулеры» (19 780 / 17 424) наивный — по User-Agent, headless-браузеры считаются
+  людьми; **верхняя оценка, не факт**.
+- Денег: 0 оплат, 0 заказов (касса пуста).
+
 **01.12 — публичный `/mcp` отдавал 502, восстановлено:** локально сервис был жив, но Cloudflare не
 доходил до origin. Рестарт `rta-tunnel.service` вернул всё: `karta.rta.lat/health` 200, `rta.lat` 200,
 `GET /mcp` **405** (фикс держится), `POST tools/list` → **6 инструментов** (check_spend, open_envelope,
