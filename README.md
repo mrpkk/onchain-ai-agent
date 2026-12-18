@@ -144,3 +144,6 @@ Human → REST /api/v1 + WS /ws → [Dharma Engine] → [Simulation] → [Timelo
 
 > **Дисклеймер:** не является финансовой рекомендацией. Автономный агент действует в границах
 > политик владельца; реальное исполнение — только после отдельного решения (STOP-GATE).
+
+---
+Listed on Glama: [KARTA connector — rated A](https://glama.ai/mcp/connectors/lat.rta.karta/guard) · [survey: 2 500 MCP servers](https://karta.rta.lat/report)
